@@ -1,0 +1,267 @@
+-- Get Roblox Services
+local TweenService = game:GetService("TweenService")
+local Players = game:GetService("Players")
+local DataStoreService = game:GetService("DataStoreService")
+-- Create DataStores
+local TotalWallsData = DataStoreService:GetDataStore("TotalWallsSurvived")
+local Deaths = DataStoreService:GetDataStore("Deaths")
+local Wins = DataStoreService:GetDataStore("Wins")
+
+-- Player Setup, Leaderstats, and Datastores
+
+Players.PlayerAdded:Connect(function(player) -- For each joining player:
+	-- Create Leaderstats Folder for Leaderboard
+	local leaderstats = Instance.new("Folder")
+	leaderstats.Name = "leaderstats"
+	leaderstats.Parent = player
+
+	-- Total Walls Survived (saved)
+	local total = Instance.new("IntValue")
+	total.Name = "TotalWallsSurvived"
+	total.Value = 0
+	total.Parent = leaderstats
+	
+	-- Wins (saved)
+	local wins = Instance.new("IntValue")
+	wins.Name = "Wins"
+	wins.Value = 0
+	wins.Parent = leaderstats
+	
+	local successWins, savedWins = pcall(function() -- Load saved value from DataStore
+		return Wins:GetAsync(player.UserId)
+	end)
+
+	if successWins and savedWins ~= nil then
+		wins.Value = savedWins
+	else
+		wins.Value = 0
+	end
+	
+	-- Deaths (saved)
+	local deaths = Instance.new("IntValue") -- Same Process as Wins
+	deaths.Name = "Deaths"
+	deaths.Value = 0
+	deaths.Parent = leaderstats
+
+	-- Load saved values from DataStore
+	local success, savedValue = pcall(function()
+		return TotalWallsData:GetAsync(player.UserId)
+	end)
+	if success and savedValue then
+		total.Value = savedValue
+	else
+		total.Value = 0
+	end
+	
+	local successDeaths, savedDeaths = pcall(function()
+		return Deaths:GetAsync(player.UserId)
+	end)
+	if successDeaths and savedDeaths then
+		deaths.Value = savedDeaths
+	else
+		deaths.Value = 0
+	end
+
+	-- Current Walls Streak (resets on death, not saved)
+	local streak = Instance.new("IntValue")
+	streak.Name = "CurrentWallsStreak"
+	streak.Value = 0
+	streak.Parent = leaderstats
+	
+	-- Reset streak on death and increase deaths
+	player.CharacterAdded:Connect(function(character)
+		local humanoid = character:WaitForChild("Humanoid")
+		humanoid.Died:Connect(function() -- Death Detection
+			streak.Value = 0 -- Increases Stats
+			deaths.Value += 1
+		end)
+	end)
+end)
+
+-- Save when player leaves
+Players.PlayerRemoving:Connect(function(player)
+	local stats = player:FindFirstChild("leaderstats")
+	if not stats then return end
+
+	local total = stats:FindFirstChild("TotalWallsSurvived")
+	local deaths = stats:FindFirstChild("Deaths")
+	local wins = stats:FindFirstChild("Wins")
+
+	if total then
+		local success, err = pcall(function()
+			TotalWallsData:SetAsync(player.UserId, total.Value)
+		end)
+		if not success then
+			warn("Failed to save TotalWalls for "..player.Name..": "..err)
+		end
+	end
+
+	if deaths then
+		local success, err = pcall(function()
+			Deaths:SetAsync(player.UserId, deaths.Value)
+		end)
+		if not success then
+			warn("Failed to save Deaths for "..player.Name..": "..err)
+		end
+	end
+
+	if wins then
+		local success, err = pcall(function()
+			Wins:SetAsync(player.UserId, wins.Value)
+		end)
+		if not success then
+			warn("Failed to save Wins for "..player.Name..": "..err)
+		end
+	end
+end)
+
+-- Settings
+
+local TRAVEL_DISTANCE = 400
+local TRAVEL_TIME = 20
+
+-- Wall Definitions
+
+local COLORS = {
+	{ name = "Grey", color = Color3.fromRGB(163,162,165), weight = 20 }, -- colour, chance
+	{ name = "Orange", color = Color3.fromRGB(255,140,0), weight = 20 },
+	{ name = "Blue", color = Color3.fromRGB(0,170,255), weight = 20 },
+	{ name = "Green", color = Color3.fromRGB(0,255,0), weight = 2 } -- rare safe
+}
+
+-- Random Wall Selection
+
+local function getRandomWall()
+	local totalWeight = 0
+	for _, wall in ipairs(COLORS) do
+		totalWeight += wall.weight
+	end
+
+	local randomPick = math.random() * totalWeight -- Factor in weight from Wall Definitions
+	local cumulative = 0
+
+	for _, wall in ipairs(COLORS) do
+		cumulative += wall.weight
+		if randomPick <= cumulative then
+			return wall
+		end
+	end
+end
+
+
+-- Spawn Walls Function
+
+local function spawnWall()
+	local chosen = getRandomWall()
+
+	local wall = Instance.new("Part") -- Stats
+	wall.Size = Vector3.new(2, 15, 36)
+	wall.Anchored = true
+	wall.Material = Enum.Material.Plastic
+	wall.Transparency = 0.25
+	wall.CanCollide = false
+	wall.Color = chosen.color
+	wall.Name = chosen.name .. "Wall"
+	wall.Parent = workspace
+
+	-- Default Y position
+	local yPosition = 7.5
+
+	-- Grey wall = 50% chance of being on top or bottom half
+	if chosen.name == "Grey" then
+		wall.Size = Vector3.new(2, 7.5, 36)
+		if math.random(1,2) == 1 then
+			yPosition = 2.5
+		else
+			yPosition = 11
+		end
+	end
+
+	-- Starting position
+	wall.Position = Vector3.new(-411, yPosition, 0)
+
+	
+	-- Touch Logic (Increment Once Per Wall if Alive)
+	
+
+	local touchedPlayers = {}
+
+	wall.Touched:Connect(function(hit)
+		local character = hit.Parent
+		if not character then return end
+		local humanoid = character:FindFirstChild("Humanoid")
+		local root = character:FindFirstChild("HumanoidRootPart")
+		if not humanoid or not root or humanoid.Health <= 0 then return end
+
+		local player = Players:GetPlayerFromCharacter(character)
+		if not player then return end
+
+		-- Only count once per player per wall
+		if touchedPlayers[player] then return end
+
+		local velocity = root.AssemblyLinearVelocity.Magnitude
+		local alive = true
+
+		-- WALL RULES
+		if chosen.name == "Grey" then
+			humanoid.Health = 0
+			alive = false
+		elseif chosen.name == "Orange" then
+			if velocity < 1 then
+				humanoid.Health = 0
+				alive = false
+			end
+		elseif chosen.name == "Blue" then
+			if velocity > 1 then
+				humanoid.Health = 0
+				alive = false
+			end
+		elseif chosen.name == "Green" then
+			-- safe
+		end
+
+		-- Increment stats if alive
+		if alive and humanoid.Health > 0 then
+			local stats = player:FindFirstChild("leaderstats")
+			if stats then
+				local total = stats:FindFirstChild("TotalWallsSurvived")
+				local streak = stats:FindFirstChild("CurrentWallsStreak")
+				if total then total.Value += 1 end
+				if streak then streak.Value += 1 end
+			end
+		end
+
+		-- Mark this player as counted for this wall
+		touchedPlayers[player] = true
+	end)
+
+	-- Movement of Walls
+	local goal = {
+		Position = Vector3.new(
+			wall.Position.X + TRAVEL_DISTANCE,
+			wall.Position.Y,
+			wall.Position.Z
+		)
+	}
+
+	local tweenInfo = TweenInfo.new(
+		TRAVEL_TIME,
+		Enum.EasingStyle.Sine,
+		Enum.EasingDirection.InOut
+	)
+
+	local tween = TweenService:Create(wall, tweenInfo, goal)
+	tween:Play()
+
+	tween.Completed:Connect(function() -- Remove Wall after move
+		wall:Destroy()
+	end)
+end
+
+-- Infinite Spawn Loop
+
+while true do
+	spawnWall()
+	local randomDelay = math.random(5,30) / 10
+	task.wait(randomDelay)
+end
